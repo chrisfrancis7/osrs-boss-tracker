@@ -899,6 +899,12 @@ async function renderAccountSection(container) {
   const targets = meta.targets || {};
   const methods = meta.methods || {};
   const activeMethod = meta.activeMethod || {};
+  // Maxed skills have nothing to set, so they're hidden unless "Show maxed" is on.
+  const skillXp = (s) => (stats ? stats.skills[s.key] || 0 : null);
+  const isMaxed = (s) => skillXp(s) !== null && skillXp(s) >= MAX_XP;
+  const maxedCount = SKILLS.filter(isMaxed).length;
+  const showMaxed = !!meta.showMaxed;
+  const shownSkills = SKILLS.filter((s) => showMaxed || !isMaxed(s));
 
   container.innerHTML = `
     <div class="rsn-row">
@@ -909,9 +915,10 @@ async function renderAccountSection(container) {
     <div class="settings-hint">The xp/h you expect to get in each skill. <b>Goal</b> is the level to train to (blank means 99); it must be above your current level and clears itself once a sync shows you've reached it. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank). Tap a skill's name to add <b>training methods</b>: once a skill has methods, the one you pick on Hours to Max replaces its xp/h.</div>
     <div class="rate-row rate-head" aria-hidden="true"><span>Skill</span><span>Lv</span><span>Goal</span><span>xp/h</span><span>Count</span></div>
     <div class="rates-list">
-      ${SKILLS.map((s) => {
-        const xp = stats ? stats.skills[s.key] || 0 : null;
-        const maxed = xp !== null && xp >= MAX_XP;
+      ${shownSkills.length ? "" : `<div class="rates-empty">Every skill is 99.</div>`}
+      ${shownSkills.map((s) => {
+        const xp = skillXp(s);
+        const maxed = isMaxed(s);
         const isExcluded = excluded.has(s.key);
         const list = methods[s.key] || [];
         const method = activeMethodFor(methods, activeMethod, s.key);
@@ -942,7 +949,15 @@ async function renderAccountSection(container) {
           </div>`;
       }).join("")}
     </div>
+    ${maxedCount
+      ? `<button type="button" class="small-btn maxed-toggle" id="maxed-toggle" aria-pressed="${showMaxed}">${showMaxed ? "Hide maxed skills" : `Show ${maxedCount} maxed skill${maxedCount === 1 ? "" : "s"}`}</button>`
+      : ""}
   `;
+
+  document.getElementById("maxed-toggle")?.addEventListener("click", async () => {
+    await DB.setMeta("showMaxed", !showMaxed);
+    renderAccountSection(container);
+  });
 
   const rsnInput = document.getElementById("rsn-input");
   const saveRsn = async () => {

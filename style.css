@@ -972,3 +972,7 @@ button.danger-link {
 .method-option-hours.fastest { color: var(--good); }
 .method-option-hours small { font-size: 0.7rem; color: var(--text-dim); font-weight: 600; }
 .method-picker-hint { font-size: 0.75rem; color: var(--text-dim); }
+
+/* ---- settings: maxed skills toggle ---- */
+.maxed-toggle { display: block; margin: 0 auto 8px; min-height: 36px; }
+.rates-empty { padding: 12px 0; text-align: center; font-size: 0.85rem; color: var(--text-dim); }

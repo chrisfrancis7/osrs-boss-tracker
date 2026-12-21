@@ -13,6 +13,7 @@
 //   "methods" → { [skillKey]: [{ id, name, rate }] } — training methods per skill
 //   "activeMethod" → { [skillKey]: methodId } — the method whose rate replaces the
 //     skill's flat xp/h (missing or stale id = the skill's first method)
+//   "showMaxed" → boolean — list maxed skills in the Settings rates grid (default hidden)
 
 const DB_NAME = "osrsToolsDB";
 const DB_VERSION = 1;
