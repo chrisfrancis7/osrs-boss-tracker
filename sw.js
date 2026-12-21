@@ -1,4 +1,4 @@
-const CACHE_NAME = "osrs-tools-v4";
+const CACHE_NAME = "osrs-tools-v5";
 const PRECACHE_URLS = [
   "./",
   "index.html",
@@ -87,7 +87,12 @@ const PRECACHE_URLS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      // cache: "reload" skips the browser's HTTP cache, which GitHub Pages lets keep
+      // files for 10 minutes; without it a new cache can be filled with old files.
+      .then((cache) => cache.addAll(PRECACHE_URLS.map((url) => new Request(url, { cache: "reload" }))))
+      .then(() => self.skipWaiting())
   );
 });
 
