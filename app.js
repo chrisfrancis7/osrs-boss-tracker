@@ -542,10 +542,18 @@ function goalLevelFor(targets, key, xp) {
   return Number.isInteger(goal) && goal >= 2 && goal < 99 && XP_FOR_LEVEL[goal] > xp ? goal : 99;
 }
 
+// The training method a skill's hours use: the one chosen on Hours to Max, or the
+// first method when the choice is missing (e.g. it was deleted). null = no methods.
+function activeMethodFor(methods, activeMethod, key) {
+  const list = (methods && methods[key]) || [];
+  return list.find((m) => m.id === (activeMethod && activeMethod[key])) || list[0] || null;
+}
+
 // Skills at 99 are left out. A skill below 99 with no rate is "unrated", and a
 // skill the user excluded in Settings is "excluded"; neither counts toward the total.
-// Each skill is measured to its goal level (see goalLevelFor).
-function computeMax(stats, rates, excludedKeys = [], targets = {}) {
+// Each skill is measured to its goal level (see goalLevelFor). A skill with training
+// methods uses its active method's rate in place of its flat xp/h.
+function computeMax(stats, rates, excludedKeys = [], targets = {}, methods = {}, activeMethod = {}) {
   const excludedSet = new Set(excludedKeys);
   const rows = [];
   let maxedCount = 0;
@@ -555,11 +563,17 @@ function computeMax(stats, rates, excludedKeys = [], targets = {}) {
       maxedCount++;
       continue;
     }
-    const rate = Number(rates[s.key]) || 0;
+    const method = activeMethodFor(methods, activeMethod, s.key);
+    const rate = method ? method.rate : Number(rates[s.key]) || 0;
     const goal = goalLevelFor(targets, s.key, xp);
     const goalXp = XP_FOR_LEVEL[goal];
     const left = goalXp - xp;
-    rows.push({ ...s, xp, left, rate, goal, goalXp, level: levelForXp(xp), hours: rate > 0 ? left / rate : null });
+    rows.push({
+      ...s, xp, left, rate, goal, goalXp, level: levelForXp(xp),
+      hours: rate > 0 ? left / rate : null,
+      methods: (methods && methods[s.key]) || [],
+      method,
+    });
   }
   const excluded = rows.filter((r) => excludedSet.has(r.key));
   const counted = rows.filter((r) => !excludedSet.has(r.key));
@@ -603,7 +617,7 @@ async function renderHome() {
   let maxValue = "Set up";
   let maxSub = meta.rsn ? "Sync your stats" : "Add your RSN in Settings";
   if (meta.stats) {
-    const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || [], meta.targets || {});
+    const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || [], meta.targets || {}, meta.methods || {}, meta.activeMethod || {});
     if (m.rated.length === 0 && m.unrated.length > 0) {
       maxSub = "Set your xp/h rates";
     } else {
@@ -651,7 +665,7 @@ async function renderMax() {
     return;
   }
 
-  const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || [], meta.targets || {});
+  const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || [], meta.targets || {}, meta.methods || {}, meta.activeMethod || {});
   const pace = Number(meta.pace) > 0 ? Number(meta.pace) : 2;
   const total = m.totalHours;
   const hasRated = m.rated.length > 0;
@@ -706,7 +720,8 @@ async function renderMax() {
           <div class="skill-row-name"><span class="skill-dot" style="color:${SKILL_COLORS[i % SKILL_COLORS.length]}">●</span>${r.name}<span class="skill-row-lvl">${lvlLabel(r)}</span></div>
           <div class="skill-row-hours">${r.hours.toFixed(1)} <small>h</small><span class="skill-chevron">▾</span></div>
           <div class="progress-track"><div class="progress-fill complete" style="width:${((r.xp / r.goalXp) * 100).toFixed(1)}%"></div></div>
-          <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>${fmtInt(r.rate)} xp/h</span></div>
+          <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>${rateLabel(r)}</span></div>
+          ${methodPicker(r)}
           ${levelBreakdown(r)}
         </div>`).join("")}
       ${m.unrated.map((r) => `
@@ -719,8 +734,8 @@ async function renderMax() {
         <div class="skill-row excluded ${r.hours !== null ? "expandable" : ""}" data-skill="${r.key}" ${r.hours !== null ? `role="button" tabindex="0" aria-expanded="${openSkills.has(r.key)}"` : ""}>
           <div class="skill-row-name">${r.name}<span class="skill-row-lvl">${lvlLabel(r)}</span></div>
           <div class="skill-row-hours">${r.hours !== null ? `${r.hours.toFixed(1)} <small>h</small><span class="skill-chevron">▾</span>` : ""}</div>
-          <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>Excluded${r.hours !== null ? ` · ${fmtInt(r.rate)} xp/h` : ""}</span></div>
-          ${r.hours !== null ? levelBreakdown(r) : ""}
+          <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>Excluded${r.hours !== null ? ` · ${rateLabel(r)}` : ""}</span></div>
+          ${r.hours !== null ? methodPicker(r) + levelBreakdown(r) : ""}
         </div>`).join("")}
     </div>
     ${m.maxedCount ? `<div class="maxed-note">${m.maxedCount} skill${m.maxedCount === 1 ? "" : "s"} already 99</div>` : ""}
@@ -747,6 +762,7 @@ async function renderMax() {
     });
   }
   document.getElementById("max-refresh").addEventListener("click", (e) => runMaxSync(e.currentTarget));
+  wireMethodPicker();
   viewRoot.querySelectorAll('[data-act="set-rate"]').forEach((b) => b.addEventListener("click", () => navigate("settings")));
   viewRoot.querySelectorAll(".skill-row.expandable").forEach((row) => {
     row.classList.toggle("open", openSkills.has(row.dataset.skill));
@@ -756,14 +772,59 @@ async function renderMax() {
       if (open) openSkills.add(row.dataset.skill);
       else openSkills.delete(row.dataset.skill);
     };
-    row.addEventListener("click", toggle);
+    row.addEventListener("click", (e) => {
+      if (!e.target.closest(".method-option")) toggle();
+    });
     row.addEventListener("keydown", (e) => {
+      if (e.target !== row) return;
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         toggle();
       }
     });
   });
+}
+
+// Tapping a training method in a skill's accordion makes it the one Hours to Max uses.
+function wireMethodPicker() {
+  viewRoot.querySelectorAll(".method-option").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (btn.getAttribute("aria-pressed") === "true") return;
+      const { skill, method } = btn.dataset;
+      const current = { ...((await DB.getMeta("activeMethod")) || {}) };
+      current[skill] = method;
+      await DB.setMeta("activeMethod", current);
+      const name = btn.querySelector(".method-option-name").textContent;
+      showToast(`${SKILLS.find((s) => s.key === skill).name}: ${name}`);
+      if (state.view === "max") renderMax();
+    });
+  });
+}
+
+// "110,000 xp/h", or "Forestry · 110,000 xp/h" when a training method sets the rate.
+function rateLabel(r) {
+  return r.method ? `<b class="method-name">${escapeHtml(r.method.name)}</b> · ${fmtInt(r.rate)} xp/h` : `${fmtInt(r.rate)} xp/h`;
+}
+
+// Accordion: every training method of the skill with its hours to the goal level;
+// the active one is marked, and the fastest one's hours are shown in green.
+function methodPicker(r) {
+  if (!r.methods.length) return "";
+  const fastest = Math.max(...r.methods.map((m) => m.rate));
+  return `
+    <div class="method-picker">
+      <div class="method-picker-title">Training method</div>
+      ${r.methods.map((m) => {
+        const active = r.method && m.id === r.method.id;
+        return `
+          <button type="button" class="method-option ${active ? "active" : ""}" data-skill="${r.key}" data-method="${escapeHtml(m.id)}" aria-pressed="${active}">
+            <span class="method-radio" aria-hidden="true"></span>
+            <span class="method-option-text"><span class="method-option-name">${escapeHtml(m.name)}</span><span class="method-option-rate">${fmtInt(m.rate)} xp/h</span></span>
+            <span class="method-option-hours ${m.rate === fastest ? "fastest" : ""}">${(r.left / m.rate).toFixed(1)} <small>h</small></span>
+          </button>`;
+      }).join("")}
+      <div class="method-picker-hint">Tap a method to use it for Hours to Max. Add or edit methods in Settings.</div>
+    </div>`;
 }
 
 // Skills whose level breakdown is expanded; kept across re-renders (e.g. Refresh).
@@ -836,6 +897,8 @@ async function renderAccountSection(container) {
   const rates = meta.rates || {};
   const excluded = new Set(meta.excluded || []);
   const targets = meta.targets || {};
+  const methods = meta.methods || {};
+  const activeMethod = meta.activeMethod || {};
 
   container.innerHTML = `
     <div class="rsn-row">
@@ -843,26 +906,39 @@ async function renderAccountSection(container) {
       <button type="button" class="primary" id="sync-btn">Sync</button>
     </div>
     <div class="sync-status" id="sync-status">${escapeHtml(syncStatusText(stats))}</div>
-    <div class="settings-hint">The xp/h you expect to get in each skill. <b>Goal</b> is the level to train to (blank means 99); it must be above your current level and clears itself once a sync shows you've reached it. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank).</div>
+    <div class="settings-hint">The xp/h you expect to get in each skill. <b>Goal</b> is the level to train to (blank means 99); it must be above your current level and clears itself once a sync shows you've reached it. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank). Tap a skill's name to add <b>training methods</b>: once a skill has methods, the one you pick on Hours to Max replaces its xp/h.</div>
     <div class="rate-row rate-head" aria-hidden="true"><span>Skill</span><span>Lv</span><span>Goal</span><span>xp/h</span><span>Count</span></div>
     <div class="rates-list">
       ${SKILLS.map((s) => {
         const xp = stats ? stats.skills[s.key] || 0 : null;
         const maxed = xp !== null && xp >= MAX_XP;
         const isExcluded = excluded.has(s.key);
+        const list = methods[s.key] || [];
+        const method = activeMethodFor(methods, activeMethod, s.key);
+        const open = !maxed && openMethodSkills.has(s.key);
         return `
+          <div class="rate-item">
           <div class="rate-row ${maxed ? "maxed" : ""} ${!maxed && isExcluded ? "excluded" : ""}">
-            <label for="rate-${s.key}">${s.name}</label>
+            ${maxed
+              ? `<span class="rate-skill">${s.name}</span>`
+              : `<button type="button" class="rate-skill rate-skill-toggle" data-skill="${s.key}" aria-expanded="${open}">
+                  <span>${s.name}</span>
+                  <span class="rate-skill-sub ${list.length ? "has-methods" : ""}"><span class="rate-skill-chevron" aria-hidden="true">▸</span> ${list.length ? `${list.length} method${list.length === 1 ? "" : "s"}` : "Add methods"}</span>
+                </button>`}
             <span class="rate-level">${xp === null ? "–" : levelForXp(xp)}</span>
             ${maxed
               ? `<span></span>`
               : `<input class="rate-goal" data-skill="${s.key}" type="number" min="2" max="99" step="1" inputmode="numeric" placeholder="99" aria-label="${s.name} goal level" value="${goalLevelFor(targets, s.key, xp || 0) < 99 ? targets[s.key] : ""}" ${xp === null ? "disabled" : ""}>`}
             ${maxed
               ? `<span class="rate-maxed">Maxed</span>`
-              : `<input id="rate-${s.key}" class="rate-input" data-skill="${s.key}" type="number" min="0" step="1000" inputmode="numeric" placeholder="xp/h" value="${rates[s.key] || ""}">`}
+              : method
+                ? `<span class="rate-method" title="Set by the active training method"><span class="rate-method-name">${escapeHtml(method.name)}</span><span class="rate-method-rate">${shortXp(method.rate)}</span></span>`
+                : `<input id="rate-${s.key}" class="rate-input" data-skill="${s.key}" type="number" min="0" step="1000" inputmode="numeric" placeholder="xp/h" aria-label="${s.name} xp per hour" value="${rates[s.key] || ""}">`}
             ${maxed
               ? `<span></span>`
               : `<input type="checkbox" class="rate-count" data-skill="${s.key}" aria-label="Count ${s.name} toward Hours to Max" ${isExcluded ? "" : "checked"}>`}
+          </div>
+          ${open ? methodsPanel(s, list, method, rates[s.key]) : ""}
           </div>`;
       }).join("")}
     </div>
@@ -953,6 +1029,170 @@ async function renderAccountSection(container) {
       await DB.setMeta("excluded", [...current]);
       box.closest(".rate-row").classList.toggle("excluded", !box.checked);
       showToast(box.checked ? `${skill.name} counted` : `${skill.name} excluded`);
+    });
+  });
+
+  wireMethodsPanels(container);
+}
+
+// ---------------- Settings: training methods ----------------
+
+// Skills whose training-method panel is open in Settings, and the method being
+// edited ({ skill, id }); kept across the section's re-renders.
+const openMethodSkills = new Set();
+let editingMethod = null;
+
+function shortXp(n) {
+  return n >= 1000 ? `${Number((n / 1000).toFixed(1))}k` : String(n);
+}
+
+// The panel under a skill's row in the rates grid: its methods (edit / delete)
+// and a row to add one.
+function methodsPanel(skill, list, active, flatRate) {
+  const rows = list.map((m) => {
+    if (editingMethod && editingMethod.skill === skill.key && editingMethod.id === m.id) {
+      return `
+        <div class="method-edit-row" data-id="${escapeHtml(m.id)}">
+          <input class="method-name-input" aria-label="Method name" maxlength="40" value="${escapeHtml(m.name)}">
+          <input class="method-rate-input" aria-label="Method xp per hour" type="number" min="1" step="1000" inputmode="numeric" value="${m.rate}">
+          <button type="button" class="primary method-save">Save</button>
+        </div>`;
+    }
+    return `
+      <div class="method-row" data-id="${escapeHtml(m.id)}">
+        <span class="method-row-name"><span>${escapeHtml(m.name)}</span>${active && active.id === m.id ? `<span class="method-active-tag">Active</span>` : ""}</span>
+        <span class="method-row-rate">${fmtInt(m.rate)} <small>xp/h</small></span>
+        <button type="button" class="icon-btn method-edit" aria-label="Edit ${escapeHtml(m.name)}">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button type="button" class="icon-btn danger method-delete" aria-label="Delete ${escapeHtml(m.name)}">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+        </button>
+      </div>`;
+  });
+  return `
+    <div class="methods-panel" data-skill="${skill.key}">
+      <div class="methods-panel-head">
+        <span>${skill.name} training methods</span>
+        ${list.length ? `<span>flat ${flatRate ? fmtInt(flatRate) : "blank"} kept</span>` : ""}
+      </div>
+      ${list.length ? rows.join("") : `<div class="methods-empty">No methods yet. The flat xp/h above is used. Add a method to compare rates on Hours to Max.</div>`}
+      <div class="method-add-row">
+        <input class="method-name-input" aria-label="New method name" placeholder="Method name" maxlength="40" autocomplete="off">
+        <input class="method-rate-input" aria-label="New method xp per hour" type="number" min="1" step="1000" inputmode="numeric" placeholder="xp/h">
+        <button type="button" class="small-btn method-add">Add</button>
+      </div>
+      <div class="methods-hint">Choose the active method on Hours to Max (open the skill).</div>
+    </div>`;
+}
+
+// Name must be non-empty and xp/h above 0; returns { name, rate } or null after a toast.
+function readMethodInputs(row) {
+  const name = row.querySelector(".method-name-input").value.trim();
+  const rate = Math.round(Number(row.querySelector(".method-rate-input").value));
+  if (!name) {
+    showToast("Give the method a name");
+    return null;
+  }
+  if (!(rate > 0)) {
+    showToast("xp/h must be above 0");
+    return null;
+  }
+  return { name, rate };
+}
+
+function wireMethodsPanels(container) {
+  const rerender = () => renderAccountSection(container);
+
+  container.querySelectorAll(".rate-skill-toggle").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.skill;
+      if (openMethodSkills.has(key)) openMethodSkills.delete(key);
+      else openMethodSkills.add(key);
+      if (editingMethod && editingMethod.skill === key) editingMethod = null;
+      rerender();
+    });
+  });
+
+  container.querySelectorAll(".methods-panel").forEach((panel) => {
+    const key = panel.dataset.skill;
+    const skill = SKILLS.find((s) => s.key === key);
+    const load = async () => ({
+      methods: { ...((await DB.getMeta("methods")) || {}) },
+      active: { ...((await DB.getMeta("activeMethod")) || {}) },
+    });
+
+    const addRow = panel.querySelector(".method-add-row");
+    const add = async () => {
+      const input = readMethodInputs(addRow);
+      if (!input) return;
+      const { methods, active } = await load();
+      const list = methods[key] || [];
+      const method = { id: `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ...input };
+      methods[key] = [...list, method];
+      await DB.setMeta("methods", methods);
+      // The first method a skill gets becomes its active one.
+      if (!list.length) {
+        active[key] = method.id;
+        await DB.setMeta("activeMethod", active);
+      }
+      showToast(`${skill.name}: added ${method.name}`);
+      rerender();
+    };
+    addRow.querySelector(".method-add").addEventListener("click", add);
+    addRow.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") add();
+    });
+
+    panel.querySelectorAll(".method-edit").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        editingMethod = { skill: key, id: btn.closest(".method-row").dataset.id };
+        rerender();
+      });
+    });
+
+    const editRow = panel.querySelector(".method-edit-row");
+    if (editRow) {
+      const save = async () => {
+        const input = readMethodInputs(editRow);
+        if (!input) return;
+        const { methods } = await load();
+        methods[key] = (methods[key] || []).map((m) => (m.id === editRow.dataset.id ? { ...m, ...input } : m));
+        await DB.setMeta("methods", methods);
+        editingMethod = null;
+        showToast(`${skill.name}: ${input.name} saved`);
+        rerender();
+      };
+      editRow.querySelector(".method-save").addEventListener("click", save);
+      editRow.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") save();
+        if (e.key === "Escape") {
+          editingMethod = null;
+          rerender();
+        }
+      });
+      editRow.querySelector(".method-name-input").focus();
+    }
+
+    panel.querySelectorAll(".method-delete").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.closest(".method-row").dataset.id;
+        const { methods, active } = await load();
+        const list = methods[key] || [];
+        const removed = list.find((m) => m.id === id);
+        const rest = list.filter((m) => m.id !== id);
+        const wasActive = activeMethodFor(methods, active, key)?.id === id;
+        if (rest.length) methods[key] = rest;
+        else delete methods[key];
+        await DB.setMeta("methods", methods);
+        // Deleting the active method hands the role to the first one left; deleting
+        // the last method puts the skill back on its flat xp/h.
+        if (!rest.length) delete active[key];
+        else if (wasActive) active[key] = rest[0].id;
+        await DB.setMeta("activeMethod", active);
+        showToast(rest.length ? `${skill.name}: deleted ${removed.name}` : `${skill.name}: back to flat xp/h`);
+        rerender();
+      });
     });
   });
 }
