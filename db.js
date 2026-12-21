@@ -9,6 +9,7 @@
 //   "rates" → { [skillKey]: xpPerHour }
 //   "stats" → { skills: { [skillKey]: experience }, displayName, syncedAt, snapshotAt }
 //   "pace"  → hours played per day (number)
+//   "targets" → { [skillKey]: goalLevel } — Hours to Max end level per skill (2–98; absent = 99)
 
 const DB_NAME = "osrsToolsDB";
 const DB_VERSION = 1;

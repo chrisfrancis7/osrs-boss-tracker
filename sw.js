@@ -1,4 +1,4 @@
-const CACHE_NAME = "osrs-tools-v2";
+const CACHE_NAME = "osrs-tools-v3";
 const PRECACHE_URLS = [
   "./",
   "index.html",

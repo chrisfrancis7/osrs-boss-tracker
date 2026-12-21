@@ -519,12 +519,33 @@ async function syncStats() {
     snapshotAt: snap.createdAt || null,
   };
   await DB.setMeta("stats", stats);
-  return stats;
+
+  // A goal the new stats have reached is done: drop it so the skill goes back to 99.
+  const targets = (await DB.getMeta("targets")) || {};
+  const reached = SKILLS.filter((s) => targets[s.key] && skills[s.key] >= XP_FOR_LEVEL[targets[s.key]]);
+  if (reached.length) {
+    const kept = { ...targets };
+    for (const s of reached) delete kept[s.key];
+    await DB.setMeta("targets", kept);
+  }
+  return { stats, reachedGoals: reached.map((s) => `${s.name} ${targets[s.key]}`) };
+}
+
+function syncedToast({ reachedGoals }) {
+  showToast(reachedGoals.length ? `Stats synced · goal reached: ${reachedGoals.join(", ")}` : "Stats synced");
+}
+
+// The level a skill is being trained to: the user's goal from Settings, or 99
+// when none is set. A goal already reached (e.g. after a sync) counts as 99.
+function goalLevelFor(targets, key, xp) {
+  const goal = Number(targets && targets[key]);
+  return Number.isInteger(goal) && goal >= 2 && goal < 99 && XP_FOR_LEVEL[goal] > xp ? goal : 99;
 }
 
 // Skills at 99 are left out. A skill below 99 with no rate is "unrated", and a
 // skill the user excluded in Settings is "excluded"; neither counts toward the total.
-function computeMax(stats, rates, excludedKeys = []) {
+// Each skill is measured to its goal level (see goalLevelFor).
+function computeMax(stats, rates, excludedKeys = [], targets = {}) {
   const excludedSet = new Set(excludedKeys);
   const rows = [];
   let maxedCount = 0;
@@ -535,8 +556,10 @@ function computeMax(stats, rates, excludedKeys = []) {
       continue;
     }
     const rate = Number(rates[s.key]) || 0;
-    const left = MAX_XP - xp;
-    rows.push({ ...s, xp, left, rate, level: levelForXp(xp), hours: rate > 0 ? left / rate : null });
+    const goal = goalLevelFor(targets, s.key, xp);
+    const goalXp = XP_FOR_LEVEL[goal];
+    const left = goalXp - xp;
+    rows.push({ ...s, xp, left, rate, goal, goalXp, level: levelForXp(xp), hours: rate > 0 ? left / rate : null });
   }
   const excluded = rows.filter((r) => excludedSet.has(r.key));
   const counted = rows.filter((r) => !excludedSet.has(r.key));
@@ -580,7 +603,7 @@ async function renderHome() {
   let maxValue = "Set up";
   let maxSub = meta.rsn ? "Sync your stats" : "Add your RSN in Settings";
   if (meta.stats) {
-    const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || []);
+    const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || [], meta.targets || {});
     if (m.rated.length === 0 && m.unrated.length > 0) {
       maxSub = "Set your xp/h rates";
     } else {
@@ -628,7 +651,7 @@ async function renderMax() {
     return;
   }
 
-  const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || []);
+  const m = computeMax(meta.stats, meta.rates || {}, meta.excluded || [], meta.targets || {});
   const pace = Number(meta.pace) > 0 ? Number(meta.pace) : 2;
   const total = m.totalHours;
   const hasRated = m.rated.length > 0;
@@ -652,7 +675,7 @@ async function renderMax() {
       : `<div class="max-big">Maxed!</div><div class="max-sub">Every skill is 99.</div>`
     : hasRated
       ? `<div class="max-big">${fmtInt(total)}<small>hours</small></div>
-         <div class="max-sub"><span>${fmtInt(m.xpLeft)} XP left</span><span>${m.rated.length} skill${m.rated.length === 1 ? "" : "s"} to 99</span></div>
+         <div class="max-sub"><span>${fmtInt(m.xpLeft)} XP left</span><span>${m.rated.length} skill${m.rated.length === 1 ? "" : "s"} to ${m.rated.some((r) => r.goal < 99) ? "goal" : "99"}</span></div>
          <div class="hours-stack" aria-label="Share of remaining hours per skill">
            ${m.rated.map((r, i) => `<span style="flex:${r.hours};background:${SKILL_COLORS[i % SKILL_COLORS.length]}"></span>`).join("")}
          </div>`
@@ -680,21 +703,21 @@ async function renderMax() {
     <div class="skill-rows">
       ${m.rated.map((r, i) => `
         <div class="skill-row expandable" data-skill="${r.key}" role="button" tabindex="0" aria-expanded="${openSkills.has(r.key)}">
-          <div class="skill-row-name"><span class="skill-dot" style="color:${SKILL_COLORS[i % SKILL_COLORS.length]}">●</span>${r.name}<span class="skill-row-lvl">Lv ${r.level}</span></div>
+          <div class="skill-row-name"><span class="skill-dot" style="color:${SKILL_COLORS[i % SKILL_COLORS.length]}">●</span>${r.name}<span class="skill-row-lvl">${lvlLabel(r)}</span></div>
           <div class="skill-row-hours">${r.hours.toFixed(1)} <small>h</small><span class="skill-chevron">▾</span></div>
-          <div class="progress-track"><div class="progress-fill complete" style="width:${((r.xp / MAX_XP) * 100).toFixed(1)}%"></div></div>
+          <div class="progress-track"><div class="progress-fill complete" style="width:${((r.xp / r.goalXp) * 100).toFixed(1)}%"></div></div>
           <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>${fmtInt(r.rate)} xp/h</span></div>
           ${levelBreakdown(r)}
         </div>`).join("")}
       ${m.unrated.map((r) => `
         <div class="skill-row unrated">
-          <div class="skill-row-name">${r.name}<span class="skill-row-lvl">Lv ${r.level}</span></div>
+          <div class="skill-row-name">${r.name}<span class="skill-row-lvl">${lvlLabel(r)}</span></div>
           <button type="button" class="small-btn" data-act="set-rate">No rate set</button>
           <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>Not counted</span></div>
         </div>`).join("")}
       ${m.excluded.map((r) => `
         <div class="skill-row excluded ${r.hours !== null ? "expandable" : ""}" data-skill="${r.key}" ${r.hours !== null ? `role="button" tabindex="0" aria-expanded="${openSkills.has(r.key)}"` : ""}>
-          <div class="skill-row-name">${r.name}<span class="skill-row-lvl">Lv ${r.level}</span></div>
+          <div class="skill-row-name">${r.name}<span class="skill-row-lvl">${lvlLabel(r)}</span></div>
           <div class="skill-row-hours">${r.hours !== null ? `${r.hours.toFixed(1)} <small>h</small><span class="skill-chevron">▾</span>` : ""}</div>
           <div class="skill-row-meta"><span>${fmtInt(r.left)} XP left · ${pctDone(r)}</span><span>Excluded${r.hours !== null ? ` · ${fmtInt(r.rate)} xp/h` : ""}</span></div>
           ${r.hours !== null ? levelBreakdown(r) : ""}
@@ -746,19 +769,24 @@ async function renderMax() {
 // Skills whose level breakdown is expanded; kept across re-renders (e.g. Refresh).
 const openSkills = new Set();
 
-// Share of the XP to 99 already earned, e.g. "56%" or "97.4%". Rounded down
-// (one decimal from 90% up) so a skill short of 99 never shows 100%.
+// "Lv 60", or "Lv 60 → 70" when the skill has a goal below 99.
+function lvlLabel(r) {
+  return r.goal < 99 ? `Lv ${r.level} → ${r.goal}` : `Lv ${r.level}`;
+}
+
+// Share of the XP to the goal level already earned, e.g. "56%" or "97.4%". Rounded
+// down (one decimal from 90% up) so a skill short of its goal never shows 100%.
 function pctDone(r) {
-  const pct = (r.xp / MAX_XP) * 100;
+  const pct = (r.xp / r.goalXp) * 100;
   return `${pct >= 90 ? (Math.floor(pct * 10) / 10).toFixed(1) : Math.floor(pct)}%`;
 }
 
-// Accordion body: hours for each level from the current one up to 99, at the
-// skill's flat xp/h rate. The first level only counts the XP still needed.
+// Accordion body: hours for each level from the current one up to the goal level,
+// at the skill's flat xp/h rate. The first level only counts the XP still needed.
 function levelBreakdown(r) {
   let cumulative = 0;
   const rows = [];
-  for (let lvl = r.level; lvl < 99; lvl++) {
+  for (let lvl = r.level; lvl < r.goal; lvl++) {
     const xp = XP_FOR_LEVEL[lvl + 1] - Math.max(r.xp, XP_FOR_LEVEL[lvl]);
     const hours = xp / r.rate;
     cumulative += hours;
@@ -784,8 +812,7 @@ async function runMaxSync(btn) {
   btn.textContent = "Syncing…";
   if (errEl) errEl.textContent = "";
   try {
-    await syncStats();
-    showToast("Stats synced");
+    syncedToast(await syncStats());
     if (state.view === "max") renderMax();
   } catch (err) {
     btn.disabled = false;
@@ -808,6 +835,7 @@ async function renderAccountSection(container) {
   const stats = meta.stats;
   const rates = meta.rates || {};
   const excluded = new Set(meta.excluded || []);
+  const targets = meta.targets || {};
 
   container.innerHTML = `
     <div class="rsn-row">
@@ -815,8 +843,8 @@ async function renderAccountSection(container) {
       <button type="button" class="primary" id="sync-btn">Sync</button>
     </div>
     <div class="sync-status" id="sync-status">${escapeHtml(syncStatusText(stats))}</div>
-    <div class="settings-hint">The xp/h you expect to get in each skill. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank).</div>
-    <div class="rate-row rate-head" aria-hidden="true"><span>Skill</span><span>Lv</span><span>xp/h</span><span>Count</span></div>
+    <div class="settings-hint">The xp/h you expect to get in each skill. <b>Goal</b> is the level to train to (blank means 99); it must be above your current level and clears itself once a sync shows you've reached it. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank).</div>
+    <div class="rate-row rate-head" aria-hidden="true"><span>Skill</span><span>Lv</span><span>Goal</span><span>xp/h</span><span>Count</span></div>
     <div class="rates-list">
       ${SKILLS.map((s) => {
         const xp = stats ? stats.skills[s.key] || 0 : null;
@@ -826,6 +854,9 @@ async function renderAccountSection(container) {
           <div class="rate-row ${maxed ? "maxed" : ""} ${!maxed && isExcluded ? "excluded" : ""}">
             <label for="rate-${s.key}">${s.name}</label>
             <span class="rate-level">${xp === null ? "–" : levelForXp(xp)}</span>
+            ${maxed
+              ? `<span></span>`
+              : `<input class="rate-goal" data-skill="${s.key}" type="number" min="2" max="99" step="1" inputmode="numeric" placeholder="99" aria-label="${s.name} goal level" value="${goalLevelFor(targets, s.key, xp || 0) < 99 ? targets[s.key] : ""}" ${xp === null ? "disabled" : ""}>`}
             ${maxed
               ? `<span class="rate-maxed">Maxed</span>`
               : `<input id="rate-${s.key}" class="rate-input" data-skill="${s.key}" type="number" min="0" step="1000" inputmode="numeric" placeholder="xp/h" value="${rates[s.key] || ""}">`}
@@ -857,8 +888,7 @@ async function renderAccountSection(container) {
     syncBtn.disabled = true;
     syncBtn.textContent = "Syncing…";
     try {
-      await syncStats();
-      showToast("Stats synced");
+      syncedToast(await syncStats());
       renderAccountSection(container);
     } catch (err) {
       status.textContent = err.message;
@@ -880,6 +910,37 @@ async function renderAccountSection(container) {
       else delete current[skill.key];
       await DB.setMeta("rates", current);
       showToast(n ? `${skill.name}: ${fmtInt(n)} xp/h` : `${skill.name} rate cleared`);
+    });
+  });
+
+  container.querySelectorAll(".rate-goal").forEach((input) => {
+    const skill = SKILLS.find((s) => s.key === input.dataset.skill);
+    input.addEventListener("focus", () => setEditingBanner(`${skill.name} goal`));
+    input.addEventListener("blur", () => setEditingBanner(null));
+    input.addEventListener("change", async () => {
+      const current = { ...((await DB.getMeta("targets")) || {}) };
+      const raw = input.value.trim();
+      const goal = Number(raw);
+      if (raw === "" || goal === 99) {
+        input.value = "";
+        if (!(skill.key in current)) return;
+        delete current[skill.key];
+        await DB.setMeta("targets", current);
+        showToast(`${skill.name} goal: 99`);
+        return;
+      }
+      const level = levelForXp((stats && stats.skills[skill.key]) || 0);
+      let error = null;
+      if (!Number.isInteger(goal) || goal < 2 || goal > 99) error = "Goal must be a level from 2 to 99";
+      else if (goal <= level) error = `Goal must be above your current level (${level})`;
+      if (error) {
+        input.value = current[skill.key] || "";
+        showToast(error);
+        return;
+      }
+      current[skill.key] = goal;
+      await DB.setMeta("targets", current);
+      showToast(`${skill.name} goal: ${goal}`);
     });
   });
 
