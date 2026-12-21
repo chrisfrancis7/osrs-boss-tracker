@@ -10,6 +10,9 @@
 //   "stats" → { skills: { [skillKey]: experience }, displayName, syncedAt, snapshotAt }
 //   "pace"  → hours played per day (number)
 //   "targets" → { [skillKey]: goalLevel } — Hours to Max end level per skill (2–98; absent = 99)
+//   "methods" → { [skillKey]: [{ id, name, rate }] } — training methods per skill
+//   "activeMethod" → { [skillKey]: methodId } — the method whose rate replaces the
+//     skill's flat xp/h (missing or stale id = the skill's first method)
 
 const DB_NAME = "osrsToolsDB";
 const DB_VERSION = 1;

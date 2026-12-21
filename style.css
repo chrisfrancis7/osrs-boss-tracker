@@ -812,7 +812,9 @@ button.danger-link {
   font-size: 0.92rem;
   font-variant-numeric: tabular-nums;
 }
-.rate-row:last-child { border-bottom: none; }
+.rates-list .rate-row { border-bottom: none; }
+.rate-item { border-bottom: 1px solid var(--border); }
+.rate-item:last-child { border-bottom: none; }
 .rate-level { color: var(--text-dim); font-size: 0.82rem; text-align: right; }
 .rate-input, .rate-goal {
   width: 100%;
@@ -826,9 +828,147 @@ button.danger-link {
 }
 .rate-maxed { text-align: right; font-size: 0.8rem; color: var(--good); }
 .rate-row.maxed { opacity: 0.5; }
-.rate-row.excluded label, .rate-row.excluded .rate-level, .rate-row.excluded .rate-input, .rate-row.excluded .rate-goal { opacity: 0.45; }
+.rate-row.excluded .rate-skill, .rate-row.excluded .rate-method, .rate-row.excluded .rate-level, .rate-row.excluded .rate-input, .rate-row.excluded .rate-goal { opacity: 0.45; }
 .rate-goal:disabled { opacity: 0.4; }
 .rate-head { font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; padding: 0 12px 4px; border-bottom: none; }
 .rate-head span:not(:first-child) { text-align: right; }
 .rate-head span:last-child { text-align: center; }
 .rate-count { justify-self: center; width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* ---- training methods: Settings panel ---- */
+.rate-skill { min-width: 0; }
+.rate-skill-toggle {
+  background: none;
+  border: none;
+  color: var(--text);
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+}
+.rate-skill-sub { font-size: 0.7rem; color: var(--text-dim); white-space: nowrap; }
+.rate-skill-sub.has-methods { color: var(--accent); }
+.rate-skill-chevron { display: inline-block; transition: transform 0.15s; }
+.rate-skill-toggle[aria-expanded="true"] .rate-skill-chevron { transform: rotate(90deg); }
+.rate-method {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #221c17;
+  color: var(--text-dim);
+  line-height: 1.15;
+}
+.rate-method-name { font-size: 0.7rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rate-method-rate { font-size: 0.82rem; font-weight: 700; }
+.methods-panel {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  margin: 2px 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.methods-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.7rem;
+  color: var(--text-dim);
+}
+.methods-panel-head span:first-child { font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.method-row {
+  display: grid;
+  grid-template-columns: 1fr auto 40px 40px;
+  gap: 4px;
+  align-items: center;
+  padding-left: 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  font-variant-numeric: tabular-nums;
+}
+.method-row-name { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 700; font-size: 0.88rem; }
+.method-row-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.method-active-tag {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #241d12;
+  background: var(--accent);
+  border-radius: 4px;
+  padding: 1px 5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.method-row-rate { font-size: 0.88rem; }
+.method-row-rate small { color: var(--text-dim); }
+.icon-btn {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.icon-btn.danger { color: #d47a7a; }
+.method-add-row, .method-edit-row { display: grid; grid-template-columns: 1fr 84px auto; gap: 6px; align-items: center; }
+.method-add-row { margin-top: 4px; }
+.method-add-row input, .method-edit-row input {
+  min-width: 0;
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 8px;
+  font-size: 0.88rem;
+}
+.method-edit-row input { border-color: var(--accent); }
+.method-rate-input { text-align: right; }
+.method-add-row .small-btn, .method-edit-row .primary { min-height: 40px; padding: 0 12px; }
+.methods-empty, .methods-hint { font-size: 0.75rem; color: var(--text-dim); line-height: 1.4; }
+
+/* ---- training methods: Hours to Max picker ---- */
+.method-name { color: var(--text); font-weight: 700; }
+.method-picker { display: none; grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 8px; flex-direction: column; gap: 6px; }
+.skill-row.open .method-picker { display: flex; }
+.skill-row.open .method-picker + .level-breakdown { border-top: none; }
+.method-picker-title { font-size: 0.7rem; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.method-option {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.method-option.active { background: #3a3022; border-color: var(--accent); }
+.method-radio { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); box-sizing: border-box; }
+.method-option.active .method-radio { border-color: var(--accent); background: var(--accent); }
+.method-option-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.method-option-name { font-weight: 700; font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.method-option-rate { font-size: 0.74rem; color: var(--text-dim); }
+.method-option-hours { font-weight: 800; font-size: 0.95rem; color: var(--accent); }
+.method-option-hours.fastest { color: var(--good); }
+.method-option-hours small { font-size: 0.7rem; color: var(--text-dim); font-weight: 600; }
+.method-picker-hint { font-size: 0.75rem; color: var(--text-dim); }
