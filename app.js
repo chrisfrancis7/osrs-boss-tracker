@@ -1592,7 +1592,35 @@ headerBack.addEventListener("click", () => navigate("home"));
   await loadCatalog();
   navigate("home");
 
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(() => {});
-  }
+  if ("serviceWorker" in navigator) registerServiceWorker();
 })();
+
+// The page is served from the service worker's cache, so after a deploy it keeps
+// running the old code until the new worker takes over. Check for a new version on
+// every launch and whenever the installed app comes back to the foreground (a resumed
+// PWA never reloads on its own), and reload once the new worker is in control.
+function registerServiceWorker() {
+  const sw = navigator.serviceWorker;
+  // No controller yet = first install; the page is already current, so don't reload.
+  const hadController = !!sw.controller;
+  let reloading = false;
+  const reload = () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  };
+  sw.addEventListener("controllerchange", () => {
+    if (!hadController) return;
+    // Don't throw away something being typed: wait until the app is backgrounded.
+    const typing = document.activeElement && document.activeElement.matches("input, textarea, select");
+    if (document.hidden || !typing) reload();
+    else document.addEventListener("visibilitychange", () => document.hidden && reload());
+  });
+  sw.register("sw.js")
+    .then((reg) => {
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) reg.update().catch(() => {});
+      });
+    })
+    .catch(() => {});
+}
