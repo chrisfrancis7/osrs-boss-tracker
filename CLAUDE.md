@@ -9,7 +9,7 @@ Bottom tabs are **Home** and **Settings**. Home shows a tile per tool; tools ope
 - **Boss Tracker** (tool): segmented Today / Calendar sub-views.
   - **Today**: the bosses the user has added, with kill count vs. daily goal, a progress bar, and +/− steppers / quick-add. Groups ("sum" or "either" mode) render as combined cards.
   - **Calendar**: month grid with a dot per day (none / partial / all goals complete); tap a day for a modal with that day's boss list.
-- **Hours to Max** (tool): hours until 99 in every skill (24 skills incl. Sailing, 13,034,431 XP each) using the user's own flat xp/h rate per skill. Shows a "I play N hours a day → max date" card, a total-hours summary with a stacked bar, and skill rows ranked by hours. Skills at 99 are hidden; skills below 99 with no rate are listed but excluded from the total.
+- **Hours to Max** (tool): hours until each of the 24 skills (incl. Sailing) reaches its goal level — 99 (13,034,431 XP) unless a lower goal is set in Settings — using the user's own flat xp/h rate per skill. Shows a "I play N hours a day → max date" card, a total-hours summary with a stacked bar, and skill rows ranked by hours. Skills at 99 are hidden; skills below 99 with no rate are listed but excluded from the total.
 - **Settings**: Account & xp/h Rates (RSN, Sync button, rates table), My Bosses / My Groups / Add a Boss, and Backup (export/import JSON).
 
 ## Architecture
@@ -20,7 +20,7 @@ Bottom tabs are **Home** and **Settings**. Home shows a tile per tool; tools ope
   - `bosses`: `{ id, name, image, goal, order }`
   - `kills`: keyed by `` `${date}_${bossId}` ``, `{ key, date, bossId, count }`
   - `groups`: `{ id, name, bossIds, mode: "sum"|"either", goal, memberGoals, order }`
-  - `meta`: key/value (`{ key, value }`) for Hours to Max — `rsn`, `rates` (`{ skillKey: xpPerHour }`), `stats` (`{ skills: { skillKey: xp }, displayName, syncedAt, snapshotAt }`), `pace` (hours/day), `excluded` (array of skill keys left out of the total via the Count checkbox in Settings).
+  - `meta`: key/value (`{ key, value }`) for Hours to Max — `rsn`, `rates` (`{ skillKey: xpPerHour }`), `stats` (`{ skills: { skillKey: xp }, displayName, syncedAt, snapshotAt }`), `pace` (hours/day), `excluded` (array of skill keys left out of the total via the Count checkbox in Settings), `targets` (`{ skillKey: goalLevel }`, the per-skill end level from the Goal column in Settings; absent = 99, must be above the current level, and is removed on sync once reached).
 - `sw.js` — service worker; cache-first strategy for same-origin GETs only, precaches the app shell and all boss images for offline use. Cross-origin requests (Wise Old Man API) bypass it. Bump `CACHE_NAME` when precached assets change.
 - `manifest.json` — PWA manifest (installable, standalone display, portrait).
 - `assets/bosses/*.png` + `assets/bosses/manifest.json` — the boss image catalog (name + image filename) used to populate the "Add a Boss" search list in Settings.
