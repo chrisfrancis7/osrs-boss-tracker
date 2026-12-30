@@ -522,24 +522,53 @@ async function syncStats() {
 
   // A goal the new stats have reached is done: drop it so the skill goes back to 99.
   const targets = (await DB.getMeta("targets")) || {};
-  const reached = SKILLS.filter((s) => targets[s.key] && skills[s.key] >= XP_FOR_LEVEL[targets[s.key]]);
+  const reached = SKILLS.filter((s) => {
+    const goalXp = targetXp(targets[s.key]);
+    return goalXp !== null && skills[s.key] >= goalXp;
+  });
   if (reached.length) {
     const kept = { ...targets };
     for (const s of reached) delete kept[s.key];
     await DB.setMeta("targets", kept);
   }
-  return { stats, reachedGoals: reached.map((s) => `${s.name} ${targets[s.key]}`) };
+  return { stats, reachedGoals: reached.map((s) => `${s.name} ${targetLabel(targets[s.key])}`) };
 }
 
 function syncedToast({ reachedGoals }) {
   showToast(reachedGoals.length ? `Stats synced · goal reached: ${reachedGoals.join(", ")}` : "Stats synced");
 }
 
-// The level a skill is being trained to: the user's goal from Settings, or 99
-// when none is set. A goal already reached (e.g. after a sync) counts as 99.
-function goalLevelFor(targets, key, xp) {
-  const goal = Number(targets && targets[key]);
-  return Number.isInteger(goal) && goal >= 2 && goal < 99 && XP_FOR_LEVEL[goal] > xp ? goal : 99;
+// A stored goal (a `targets` value) is either a level, 2–98, or `{ xp }`, an exact
+// XP total below MAX_XP. targetXp gives the XP it stands for, or null if invalid.
+function targetXp(t) {
+  if (t && typeof t === "object") {
+    const xp = Number(t.xp);
+    return Number.isInteger(xp) && xp > 0 && xp < MAX_XP ? xp : null;
+  }
+  const lvl = Number(t);
+  return Number.isInteger(lvl) && lvl >= 2 && lvl < 99 ? XP_FOR_LEVEL[lvl] : null;
+}
+
+// "97" for a level goal, "10,000,000 xp" for an XP goal.
+function targetLabel(t) {
+  return t && typeof t === "object" ? `${fmtInt(t.xp)} xp` : String(t);
+}
+
+// Compact XP for narrow spots: "10M", "10.5M", "750k".
+function compactXp(n) {
+  if (n >= 1e6) return `${Number((n / 1e6).toFixed(2))}M`;
+  if (n >= 1e3) return `${Number((n / 1e3).toFixed(1))}k`;
+  return String(n);
+}
+
+// What a skill is being trained to: the user's goal from Settings, or 99 when none
+// is set. A goal already reached (e.g. after a sync) counts as 99.
+// Returns { level, xp, byXp }: `level` is the level the goal XP falls in.
+function goalFor(targets, key, xp) {
+  const t = targets && targets[key];
+  const goalXp = targetXp(t);
+  if (goalXp === null || goalXp <= xp) return { level: 99, xp: MAX_XP, byXp: false };
+  return { level: levelForXp(goalXp), xp: goalXp, byXp: typeof t === "object" };
 }
 
 // The training method a skill's hours use: the one chosen on Hours to Max, or the
@@ -551,7 +580,7 @@ function activeMethodFor(methods, activeMethod, key) {
 
 // Skills at 99 are left out. A skill below 99 with no rate is "unrated", and a
 // skill the user excluded in Settings is "excluded"; neither counts toward the total.
-// Each skill is measured to its goal level (see goalLevelFor). A skill with training
+// Each skill is measured to its goal (see goalFor). A skill with training
 // methods uses its active method's rate in place of its flat xp/h.
 function computeMax(stats, rates, excludedKeys = [], targets = {}, methods = {}, activeMethod = {}) {
   const excludedSet = new Set(excludedKeys);
@@ -565,11 +594,10 @@ function computeMax(stats, rates, excludedKeys = [], targets = {}, methods = {},
     }
     const method = activeMethodFor(methods, activeMethod, s.key);
     const rate = method ? method.rate : Number(rates[s.key]) || 0;
-    const goal = goalLevelFor(targets, s.key, xp);
-    const goalXp = XP_FOR_LEVEL[goal];
+    const { level: goal, xp: goalXp, byXp: goalByXp } = goalFor(targets, s.key, xp);
     const left = goalXp - xp;
     rows.push({
-      ...s, xp, left, rate, goal, goalXp, level: levelForXp(xp),
+      ...s, xp, left, rate, goal, goalXp, goalByXp, level: levelForXp(xp),
       hours: rate > 0 ? left / rate : null,
       methods: (methods && methods[s.key]) || [],
       method,
@@ -689,7 +717,7 @@ async function renderMax() {
       : `<div class="max-big">Maxed!</div><div class="max-sub">Every skill is 99.</div>`
     : hasRated
       ? `<div class="max-big">${fmtInt(total)}<small>hours</small></div>
-         <div class="max-sub"><span>${fmtInt(m.xpLeft)} XP left</span><span>${m.rated.length} skill${m.rated.length === 1 ? "" : "s"} to ${m.rated.some((r) => r.goal < 99) ? "goal" : "99"}</span></div>
+         <div class="max-sub"><span>${fmtInt(m.xpLeft)} XP left</span><span>${m.rated.length} skill${m.rated.length === 1 ? "" : "s"} to ${m.rated.some((r) => r.goalXp < MAX_XP) ? "goal" : "99"}</span></div>
          <div class="hours-stack" aria-label="Share of remaining hours per skill">
            ${m.rated.map((r, i) => `<span style="flex:${r.hours};background:${SKILL_COLORS[i % SKILL_COLORS.length]}"></span>`).join("")}
          </div>`
@@ -830,8 +858,9 @@ function methodPicker(r) {
 // Skills whose level breakdown is expanded; kept across re-renders (e.g. Refresh).
 const openSkills = new Set();
 
-// "Lv 60", or "Lv 60 → 70" when the skill has a goal below 99.
+// "Lv 60", or "Lv 60 → 70" / "Lv 96 → 10M xp" when the skill has a goal below 99.
 function lvlLabel(r) {
+  if (r.goalByXp) return `Lv ${r.level} → ${compactXp(r.goalXp)} xp`;
   return r.goal < 99 ? `Lv ${r.level} → ${r.goal}` : `Lv ${r.level}`;
 }
 
@@ -842,16 +871,20 @@ function pctDone(r) {
   return `${pct >= 90 ? (Math.floor(pct * 10) / 10).toFixed(1) : Math.floor(pct)}%`;
 }
 
-// Accordion body: hours for each level from the current one up to the goal level,
-// at the skill's flat xp/h rate. The first level only counts the XP still needed.
+// Accordion body: hours for each level from the current one up to the goal, at the
+// skill's flat xp/h rate. The first level only counts the XP still needed; with an
+// XP goal the last row stops partway into a level ("96 → 10M xp").
 function levelBreakdown(r) {
   let cumulative = 0;
   const rows = [];
-  for (let lvl = r.level; lvl < r.goal; lvl++) {
-    const xp = XP_FOR_LEVEL[lvl + 1] - Math.max(r.xp, XP_FOR_LEVEL[lvl]);
+  for (let lvl = r.level; lvl < 99 && XP_FOR_LEVEL[lvl] < r.goalXp; lvl++) {
+    const end = Math.min(XP_FOR_LEVEL[lvl + 1], r.goalXp);
+    const xp = end - Math.max(r.xp, XP_FOR_LEVEL[lvl]);
+    if (xp <= 0) continue;
     const hours = xp / r.rate;
     cumulative += hours;
-    rows.push(`<tr><td>${lvl} → ${lvl + 1}</td><td>${fmtInt(xp)}</td><td>${fmtHours(hours)}</td><td>${fmtHours(cumulative)}</td></tr>`);
+    const label = end < XP_FOR_LEVEL[lvl + 1] ? `${lvl} → ${compactXp(end)} xp` : `${lvl} → ${lvl + 1}`;
+    rows.push(`<tr><td>${label}</td><td>${fmtInt(xp)}</td><td>${fmtHours(hours)}</td><td>${fmtHours(cumulative)}</td></tr>`);
   }
   return `
     <div class="level-breakdown">
@@ -912,7 +945,7 @@ async function renderAccountSection(container) {
       <button type="button" class="primary" id="sync-btn">Sync</button>
     </div>
     <div class="sync-status" id="sync-status">${escapeHtml(syncStatusText(stats))}</div>
-    <div class="settings-hint">The xp/h you expect to get in each skill. <b>Goal</b> is the level to train to (blank means 99); it must be above your current level and clears itself once a sync shows you've reached it. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank). Tap a skill's name to add <b>training methods</b>: once a skill has methods, the one you pick on Hours to Max replaces its xp/h.</div>
+    <div class="settings-hint">The xp/h you expect to get in each skill. <b>Goal</b> is the level to train to (blank means 99), or an exact XP total such as 10000000 (anything above 99 is read as XP); it must be above your current level or XP and clears itself once a sync shows you've reached it. Untick <b>Count</b> to leave a skill out of the Hours to Max total (or leave its rate blank). Tap a skill's name to add <b>training methods</b>: once a skill has methods, the one you pick on Hours to Max replaces its xp/h.</div>
     <div class="rate-row rate-head" aria-hidden="true"><span>Skill</span><span>Lv</span><span>Goal</span><span>xp/h</span><span>Count</span></div>
     <div class="rates-list">
       ${shownSkills.length ? "" : `<div class="rates-empty">Every skill is 99.</div>`}
@@ -935,7 +968,7 @@ async function renderAccountSection(container) {
             <span class="rate-level">${xp === null ? "–" : levelForXp(xp)}</span>
             ${maxed
               ? `<span></span>`
-              : `<input class="rate-goal" data-skill="${s.key}" type="number" min="2" max="99" step="1" inputmode="numeric" placeholder="99" aria-label="${s.name} goal level" value="${goalLevelFor(targets, s.key, xp || 0) < 99 ? targets[s.key] : ""}" ${xp === null ? "disabled" : ""}>`}
+              : `<input class="rate-goal" data-skill="${s.key}" type="text" inputmode="numeric" autocomplete="off" placeholder="99" aria-label="${s.name} goal level or XP" value="${goalFor(targets, s.key, xp || 0).xp < MAX_XP ? goalInputText(targets[s.key], false) : ""}" ${xp === null ? "disabled" : ""}>`}
             ${maxed
               ? `<span class="rate-maxed">Maxed</span>`
               : method
@@ -1006,32 +1039,48 @@ async function renderAccountSection(container) {
 
   container.querySelectorAll(".rate-goal").forEach((input) => {
     const skill = SKILLS.find((s) => s.key === input.dataset.skill);
-    input.addEventListener("focus", () => setEditingBanner(`${skill.name} goal`));
-    input.addEventListener("blur", () => setEditingBanner(null));
+    let saved = targets[skill.key];
+    const shown = () => (saved !== undefined && targetXp(saved) !== null ? saved : undefined);
+    // XP goals show compact ("10M") to fit the column, and in full while editing.
+    input.addEventListener("focus", () => {
+      setEditingBanner(`${skill.name} goal (level or XP)`);
+      if (shown() !== undefined) input.value = goalInputText(shown(), true);
+    });
+    input.addEventListener("blur", () => {
+      setEditingBanner(null);
+      input.value = shown() !== undefined ? goalInputText(shown(), false) : "";
+    });
     input.addEventListener("change", async () => {
       const current = { ...((await DB.getMeta("targets")) || {}) };
-      const raw = input.value.trim();
-      const goal = Number(raw);
-      if (raw === "" || goal === 99) {
+      const goal = parseGoalInput(input.value);
+      const xp = (stats && stats.skills[skill.key]) || 0;
+      const clear = async () => {
+        saved = undefined;
         input.value = "";
         if (!(skill.key in current)) return;
         delete current[skill.key];
         await DB.setMeta("targets", current);
         showToast(`${skill.name} goal: 99`);
-        return;
-      }
-      const level = levelForXp((stats && stats.skills[skill.key]) || 0);
+      };
+      if (goal && (goal.level === 99 || goal.xp === MAX_XP)) return clear();
       let error = null;
-      if (!Number.isInteger(goal) || goal < 2 || goal > 99) error = "Goal must be a level from 2 to 99";
-      else if (goal <= level) error = `Goal must be above your current level (${level})`;
+      if (!goal) error = "Goal must be a level (2–99) or an XP amount";
+      else if (goal.level !== undefined) {
+        const level = levelForXp(xp);
+        if (goal.level < 2) error = "Goal must be a level from 2 to 99";
+        else if (goal.level <= level) error = `Goal must be above your current level (${level})`;
+      } else if (goal.xp > MAX_XP) error = `XP goal can't be above 99 (${fmtInt(MAX_XP)} xp)`;
+      else if (goal.xp <= xp) error = `XP goal must be above your current XP (${fmtInt(xp)})`;
       if (error) {
-        input.value = current[skill.key] || "";
+        input.value = shown() !== undefined ? goalInputText(shown(), document.activeElement === input) : "";
         showToast(error);
         return;
       }
-      current[skill.key] = goal;
+      saved = goal.level !== undefined ? goal.level : { xp: goal.xp };
+      current[skill.key] = saved;
       await DB.setMeta("targets", current);
-      showToast(`${skill.name} goal: ${goal}`);
+      if (document.activeElement !== input) input.value = goalInputText(saved, false);
+      showToast(`${skill.name} goal: ${targetLabel(saved)}`);
     });
   });
 
@@ -1056,6 +1105,30 @@ async function renderAccountSection(container) {
 // edited ({ skill, id }); kept across the section's re-renders.
 const openMethodSkills = new Set();
 let editingMethod = null;
+
+// The Goal box's text for a stored goal: the level, or the XP compact ("10M") or in
+// full ("10000000") while the box is being edited.
+function goalInputText(t, editing) {
+  if (t === undefined || t === null || t === "") return "";
+  if (typeof t === "object") return editing ? String(t.xp) : compactXp(t.xp);
+  return String(t);
+}
+
+// What was typed in a Goal box: { level } for a whole number up to 99, { xp } for a
+// bigger one ("10000000", "10,000,000", "10m", "10.5M", "750k"), null if neither,
+// and { level: 99 } for an empty box.
+function parseGoalInput(raw) {
+  const v = String(raw).trim().toLowerCase().replace(/[,\s_]/g, "").replace(/xp$/, "");
+  if (v === "") return { level: 99 };
+  const m = v.match(/^(\d+(?:\.\d+)?)([km]?)$/);
+  if (!m) return null;
+  const n = Number(m[1]) * (m[2] === "m" ? 1e6 : m[2] === "k" ? 1e3 : 1);
+  if (!m[2]) {
+    if (!Number.isInteger(n)) return null;
+    if (n <= 99) return { level: n };
+  }
+  return { xp: Math.round(n) };
+}
 
 function shortXp(n) {
   return n >= 1000 ? `${Number((n / 1000).toFixed(1))}k` : String(n);

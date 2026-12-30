@@ -804,7 +804,7 @@ button.danger-link {
 }
 .rate-row {
   display: grid;
-  grid-template-columns: 1fr 30px 48px 92px 36px;
+  grid-template-columns: 1fr 30px 58px 92px 36px;
   align-items: center;
   gap: 10px;
   padding: 7px 0;
@@ -830,6 +830,7 @@ button.danger-link {
 .rate-row.maxed { opacity: 0.5; }
 .rate-row.excluded .rate-skill, .rate-row.excluded .rate-method, .rate-row.excluded .rate-level, .rate-row.excluded .rate-input, .rate-row.excluded .rate-goal { opacity: 0.45; }
 .rate-goal:disabled { opacity: 0.4; }
+.rate-goal { padding: 6px 5px; }
 .rate-head { font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; padding: 0 12px 4px; border-bottom: none; }
 .rate-head span:not(:first-child) { text-align: right; }
 .rate-head span:last-child { text-align: center; }
