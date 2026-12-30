@@ -1051,8 +1051,10 @@ async function renderAccountSection(container) {
       input.value = shown() !== undefined ? goalInputText(shown(), false) : "";
     });
     input.addEventListener("change", async () => {
-      const current = { ...((await DB.getMeta("targets")) || {}) };
+      // Read the typed value before any await: change fires just before blur, and
+      // the blur handler resets the box to the saved goal while this one waits.
       const goal = parseGoalInput(input.value);
+      const current = { ...((await DB.getMeta("targets")) || {}) };
       const xp = (stats && stats.skills[skill.key]) || 0;
       const clear = async () => {
         saved = undefined;
